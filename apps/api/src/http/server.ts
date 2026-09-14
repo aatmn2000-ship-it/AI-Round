@@ -1,9 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { permissionsForRoles } from "../../../../packages/security/src/rbac.ts";
-import { redactForLog } from "../../../../packages/security/src/phi-log.ts";
-import type { ActorContext, Role } from "../../../../packages/shared-types/src/index.ts";
+import { AuthenticationError, actorFromToken, createDevTokenVerifier } from "../../../../packages/security/src/auth.ts";
 import { resolveTranscriptionPath } from "../transcription/policy-engine.ts";
+import { defaultProviderRegistry } from "../transcription/providers.ts";
 import { buildAuditEvent } from "../audit/events.ts";
+import { InMemoryAuditStore } from "../audit/store.ts";
+import { logInfo, newCorrelationId } from "../platform/log.ts";
+
+const verifier = createDevTokenVerifier();
+const auditStore = new InMemoryAuditStore();
+const providers = defaultProviderRegistry();
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
@@ -19,39 +24,51 @@ function header(req: IncomingMessage, name: string): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function actorFrom(req: IncomingMessage): ActorContext {
-  const tenantId = header(req, "x-tenant-id") ?? "missing-tenant";
-  const actorId = header(req, "x-actor-id") ?? "anonymous";
-  const role = (header(req, "x-actor-role") ?? "READ_ONLY") as Role;
-  const roles: Role[] = [role];
-  return {
-    tenantId,
-    actorId,
-    roles,
-    permissions: permissionsForRoles(roles),
-    correlationId: header(req, "x-correlation-id") ?? crypto.randomUUID(),
-    sourceIp: req.socket.remoteAddress,
-  };
-}
-
 export function createApp() {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    const correlationId = newCorrelationId(header(req, "x-correlation-id"));
+
     if (req.method === "GET" && url.pathname === "/health") {
-      json(res, 200, { status: "ok", service: "ai-round-api", hipaaCertified: false });
+      json(res, 200, { status: "ok", service: "ai-round-api", hipaaCertified: false, phase: 1 });
       return;
     }
+
     if (req.method === "GET" && url.pathname === "/api/v1/ready") {
-      json(res, 200, { api: true, database: "not_connected", transcription: { local: false, online: false } });
+      void Promise.all([providers.local.health(), providers.online.health()]).then(([local, online]) => {
+        json(res, 200, {
+          api: true,
+          database: "not_connected",
+          phase: 1,
+          phaseComplete: false,
+          transcription: { local, online },
+        });
+      });
       return;
     }
-    const actor = actorFrom(req);
-    if (actor.tenantId === "missing-tenant" && url.pathname.startsWith("/api/v1/")) {
-      json(res, 400, { error: "tenant_required" });
+
+    if (!url.pathname.startsWith("/api/v1/")) {
+      json(res, 404, { error: "not_found" });
       return;
     }
+
+    let actor;
+    try {
+      const token = verifier.verify(header(req, "authorization"));
+      actor = actorFromToken(token, correlationId, req.socket.remoteAddress);
+    } catch (error) {
+      const unauthorized = error instanceof AuthenticationError;
+      json(res, unauthorized ? 401 : 401, { error: "authentication_required" });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/v1/transcription/resolve") {
-      const policy = (url.searchParams.get("policy") ?? "LOCAL_ONLY") as "LOCAL_ONLY" | "ONLINE_ONLY" | "LOCAL_PREFERRED_ONLINE_FALLBACK" | "ONLINE_PREFERRED_LOCAL_FALLBACK" | "CLINICIAN_SELECTABLE";
+      const policy = (url.searchParams.get("policy") ?? "LOCAL_ONLY") as
+        | "LOCAL_ONLY"
+        | "ONLINE_ONLY"
+        | "LOCAL_PREFERRED_ONLINE_FALLBACK"
+        | "ONLINE_PREFERRED_LOCAL_FALLBACK"
+        | "CLINICIAN_SELECTABLE";
       const decision = resolveTranscriptionPath(policy, {
         localAvailable: url.searchParams.get("local") === "1",
         onlineAvailable: url.searchParams.get("online") === "1",
@@ -63,14 +80,22 @@ export function createApp() {
         transcriptionMode: decision.path,
         result: "SUCCESS",
       });
+      void auditStore.append(event);
       json(res, 200, { decision, auditEventId: event.eventId });
       return;
     }
+
     if (req.method === "GET" && url.pathname === "/api/v1/me") {
-      json(res, 200, { actorId: actor.actorId, tenantId: actor.tenantId, roles: actor.roles, permissions: actor.permissions });
+      json(res, 200, {
+        actorId: actor.actorId,
+        tenantId: actor.tenantId,
+        roles: actor.roles,
+        permissions: actor.permissions,
+      });
       return;
     }
-    console.info("http.request", redactForLog({ path: url.pathname, method: req.method ?? "" }));
+
+    logInfo(correlationId, "http.request", { path: url.pathname, method: req.method ?? "" });
     json(res, 404, { error: "not_found" });
   });
 }
