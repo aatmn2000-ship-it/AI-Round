@@ -1,0 +1,209 @@
+// Phase 1 logical schema. PHI tables are tenant-scoped. Not a public API.
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+enum Role {
+  SYSTEM_ADMIN
+  TENANT_ADMIN
+  HOSPITAL_ADMIN
+  DEPARTMENT_ADMIN
+  PHYSICIAN
+  NURSE
+  PHARMACY
+  MEDICAL_RECORDS
+  AUDITOR
+  SECURITY_ADMIN
+  READ_ONLY
+}
+enum TranscriptionModePolicy {
+  LOCAL_ONLY
+  ONLINE_ONLY
+  LOCAL_PREFERRED_ONLINE_FALLBACK
+  ONLINE_PREFERRED_LOCAL_FALLBACK
+  CLINICIAN_SELECTABLE
+}
+enum AudioRetentionPolicy {
+  NO_AUDIO_RETENTION
+  SHORT_TERM_AUDIO_RETENTION
+  AUDIT_REQUIRED_AUDIO_RETENTION
+}
+enum BedDocumentationState {
+  PENDING
+  IN_PROGRESS
+  TRANSCRIBING
+  DRAFT_READY
+  PHYSICIAN_REVIEW
+  APPROVED
+  LOCKED
+  NOT_SEEN
+}
+model Tenant {
+  id        String   @id @default(uuid())
+  name      String
+  createdAt DateTime @default(now())
+  hospitals Hospital[]
+  users     User[]
+  rounds    Round[]
+  patients  Patient[]
+  audit     AuditEvent[]
+}
+model Organization {
+  id       String @id @default(uuid())
+  tenantId String
+  name     String
+  hospitals Hospital[]
+}
+model Hospital {
+  id             String @id @default(uuid())
+  tenantId       String
+  organizationId String?
+  name           String
+  tenant         Tenant @relation(fields: [tenantId], references: [id])
+  departments    Department[]
+}
+model Department {
+  id         String @id @default(uuid())
+  tenantId   String
+  hospitalId String
+  name       String
+  wards      Ward[]
+}
+model Ward {
+  id           String @id @default(uuid())
+  tenantId     String
+  departmentId String
+  name         String
+  beds         Bed[]
+  rounds       Round[]
+}
+model Bed {
+  id       String @id @default(uuid())
+  tenantId String
+  wardId   String
+  label    String
+  ward     Ward @relation(fields: [wardId], references: [id])
+  patients Patient[]
+  roundBeds RoundBed[]
+}
+model Patient {
+  id         String @id @default(uuid())
+  tenantId   String
+  mrn        String
+  familyName String
+  givenName  String
+  bedId      String?
+  tenant     Tenant @relation(fields: [tenantId], references: [id])
+  encounters Encounter[]
+  @@unique([tenantId, mrn])
+}
+model Encounter {
+  id        String @id @default(uuid())
+  tenantId  String
+  patientId String
+  startedAt DateTime @default(now())
+  endedAt   DateTime?
+  active    Boolean @default(true)
+  notes     ClinicalNote[]
+}
+model User {
+  id          String @id @default(uuid())
+  tenantId    String
+  email       String
+  displayName String
+  tenant      Tenant @relation(fields: [tenantId], references: [id])
+  roles       UserRole[]
+  @@unique([tenantId, email])
+}
+model UserRole {
+  id     String @id @default(uuid())
+  userId String
+  role   Role
+  user   User @relation(fields: [userId], references: [id])
+}
+model Round {
+  id                   String @id @default(uuid())
+  tenantId             String
+  wardId               String
+  physicianId          String
+  status               String
+  transcriptionPolicy  TranscriptionModePolicy
+  audioRetentionPolicy AudioRetentionPolicy @default(NO_AUDIO_RETENTION)
+  startedAt            DateTime @default(now())
+  completedAt          DateTime?
+  tenant               Tenant @relation(fields: [tenantId], references: [id])
+  beds                 RoundBed[]
+}
+model RoundBed {
+  id                 String @id @default(uuid())
+  tenantId           String
+  roundId            String
+  bedId              String
+  sequence           Int
+  state              BedDocumentationState @default(PENDING)
+  transcriptionPath  String?
+  providerOrEngine   String?
+  round              Round @relation(fields: [roundId], references: [id])
+}
+model TranscriptionSession {
+  id               String @id @default(uuid())
+  tenantId         String
+  roundBedId       String
+  path             String
+  providerOrEngine String
+  modelVersion     String?
+  startedAt        DateTime @default(now())
+  endedAt          DateTime?
+}
+model Transcript {
+  id             String @id @default(uuid())
+  tenantId       String
+  sessionId      String
+  classification String @default("PHI")
+  createdAt      DateTime @default(now())
+  segments       TranscriptSegment[]
+}
+model TranscriptSegment {
+  id           String @id @default(uuid())
+  tenantId     String
+  transcriptId String
+  seq          Int
+  text         String
+  startMs      Int?
+  endMs        Int?
+  confidence   Float?
+}
+model ClinicalNote {
+  id          String @id @default(uuid())
+  tenantId    String
+  encounterId String
+  roundBedId  String?
+  version     Int @default(1)
+  layer       String
+  bodyJson    Json
+  approvedBy  String?
+  approvedAt  DateTime?
+  previousId  String?
+}
+model AuditEvent {
+  id                String @id @default(uuid())
+  tenantId          String
+  actorId           String
+  actorRole         String
+  timestamp         DateTime @default(now())
+  action            String
+  resourceType      String
+  resourceId        String
+  sourceDevice      String?
+  sourceIp          String?
+  transcriptionMode String?
+  providerOrEngine  String?
+  result            String
+  correlationId     String
+  tenant            Tenant @relation(fields: [tenantId], references: [id])
+  @@index([tenantId, timestamp])
+  @@index([tenantId, resourceType, resourceId])
+}
