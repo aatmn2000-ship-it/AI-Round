@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Typecheck
+        run: npx --yes typescript@5.6.3 --pretty false --noEmit -p tsconfig.json
+      - name: Unit tests
+        run: npx --yes tsx --test tests/unit/*.test.ts packages/security/src/*.test.ts packages/validation/src/*.test.ts
+      - name: Secret scan (heuristic)
+        run: |
+          if grep -RInE "(AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH )?PRIVATE KEY)" --exclude-dir=.git .; then
+            echo "Potential secret material detected"
+            exit 1
+          fi
+          echo "No obvious committed secrets"
