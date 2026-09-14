@@ -1,9 +1,9 @@
 # Phase 1 — Architecture foundation
 
-Stack: TypeScript modular monolith, Node 20, PostgreSQL (Prisma schema), GitHub Actions CI.
+Stack: TypeScript modular monolith, Node 20+, PostgreSQL schema, durable file audit journal, GitHub Actions.
 
-Boundaries encoded in code: tenant isolation, RBAC, transcription mode policy with no silent fallback, grounded clinical extraction, audit event shape, PHI log redaction.
+Decisions: modular monolith; ports and adapters; clinician approval required for official records; no silent transcription fallback; append-only hash-chained audit; server-side credentials only.
 
-Not in this phase: live STT, clinician UI, SSO/OIDC wiring, production KMS.
+Residual: live database, signed OIDC tokens, and KMS are environment/Phase 6 concerns.
 
 This project is **not** HIPAA certified.

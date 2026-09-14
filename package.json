@@ -2,14 +2,14 @@
   "name": "ai-round",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "Enterprise hospital ward-rounds and live voice documentation platform. Not HIPAA certified.",
   "packageManager": "pnpm@9.12.0",
   "scripts": {
     "build": "tsc -b",
-    "lint": "echo \"lint placeholder\"",
-    "test": "tsx --test tests/unit/*.test.ts packages/security/src/*.test.ts packages/validation/src/*.test.ts",
-    "typecheck": "tsc -b --pretty false",
-    "api:dev": "tsx watch apps/api/src/main.ts"
+    "lint": "node scripts/lint-foundation.mjs",
+    "test": "node --experimental-strip-types --test tests/unit/*.test.ts packages/security/src/*.test.ts packages/validation/src/*.test.ts",
+    "typecheck": "tsc -b --pretty false"
   },
   "engines": {
     "node": ">=20"

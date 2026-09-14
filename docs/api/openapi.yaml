@@ -1,0 +1,39 @@
+openapi: 3.0.3
+info:
+  title: AI Round API
+  version: 0.1.0
+  description: Phase 1 foundation API. This software is not HIPAA certified.
+servers:
+  - url: /api/v1
+paths:
+  /ready:
+    get:
+      summary: Readiness and phase gate
+      responses:
+        "200":
+          description: Dependency status
+  /me:
+    get:
+      security:
+        - bearerAuth: []
+      summary: Authenticated actor context
+      responses:
+        "200":
+          description: Actor
+        "401":
+          description: Missing or invalid bearer token
+  /transcription/resolve:
+    post:
+      security:
+        - bearerAuth: []
+      summary: Resolve transcription path from tenant policy and engine health
+      responses:
+        "200":
+          description: Decision plus audit event id
+        "401":
+          description: Unauthenticated
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer

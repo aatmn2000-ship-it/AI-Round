@@ -17,3 +17,4 @@ terraform.tfstate*
 secrets/
 *.pem
 *.key
+data/audit/

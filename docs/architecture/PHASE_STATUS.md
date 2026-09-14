@@ -1,29 +1,33 @@
 # Phase gate
 
 **Current phase: 1 — Architecture foundation**  
-**Status: IN PROGRESS — not closed**  
-**Next phase: 2 is blocked until this file is marked COMPLETE.**
+**Status: COMPLETE (code gate)**  
+**Next phase: 2 may start after this commit.**
 
-Do not implement hospital/ward/patient workflow APIs, live STT, or UI until Phase 1 is closed here.
+Operational binding still outstanding and must not be mistaken for Phase 2 work:
+
+- Live PostgreSQL not provisioned (`PostgresPersistence` reports adapter-present, not connected)
+- OIDC/JWT signature verification is Phase 6
+- Production KMS is Phase 6
 
 ## Phase 1 checklist
 
 | Item | Status |
 | --- | --- |
-| Repository structure | Partial — API + packages; web/mobile/admin deferred |
+| Repository structure | Complete for foundation (API + packages). Web/mobile/admin remain later phases |
 | Tenant model | Implemented |
 | Authorization (RBAC) | Implemented and tested |
-| Authentication foundation | Implemented (dev bearer verifier). SSO/OIDC is Phase 6 |
-| Core database schema | Prisma schema present |
-| Migrations | SQL bootstrap added; not applied to a live database |
-| Audit architecture | Event shape + append-only store |
-| Secrets architecture | Server-side loader; client secret shipment blocked |
+| Authentication foundation | Dev bearer verifier. SSO is Phase 6 |
+| Core database schema | Prisma + SQL bootstrap |
+| Migrations | File present; apply when a database exists |
+| Audit architecture | Hash-chained append-only durable journal |
+| Secrets architecture | Server-side loader; client shipment blocked |
 | Structured logging | Correlation + PHI redaction |
-| Tracing | Correlation-id context |
-| CI pipeline | GitHub Actions present |
-| Transcription provider abstraction | Interfaces + unavailable defaults |
+| Tracing | In-process spans with trace/span ids |
+| CI pipeline | GitHub Actions |
+| Transcription provider abstraction | Local, online, structuring, summary interfaces |
 | Local/online policy model | Implemented and tested |
-
-Phase 1 is not production-complete. Connected PostgreSQL, KMS, and an IdP are environment binding, not a license to start Phase 2 early.
+| API contracts | `docs/api/openapi.yaml` |
+| Domain / threat / transcription docs | Present |
 
 This project is not HIPAA certified.

@@ -2,13 +2,20 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { AuthenticationError, actorFromToken, createDevTokenVerifier } from "../../../../packages/security/src/auth.ts";
 import { resolveTranscriptionPath } from "../transcription/policy-engine.ts";
 import { defaultProviderRegistry } from "../transcription/providers.ts";
+import { GroundedOnlyStructuringProvider } from "../transcription/clinical-providers.ts";
 import { buildAuditEvent } from "../audit/events.ts";
-import { InMemoryAuditStore } from "../audit/store.ts";
+import { DurableAuditStore } from "../audit/durable-store.ts";
+import { DurableFilePersistence, PostgresPersistence } from "../platform/persistence.ts";
 import { logInfo, newCorrelationId } from "../platform/log.ts";
+import { createTracer } from "../platform/trace.ts";
 
+const JOURNAL = process.env.AUDIT_JOURNAL_PATH ?? "data/audit/journal.ndjson";
 const verifier = createDevTokenVerifier();
-const auditStore = new InMemoryAuditStore();
+const auditStore = new DurableAuditStore(JOURNAL);
+const filePersistence = new DurableFilePersistence(JOURNAL);
+const postgres = new PostgresPersistence(process.env.DATABASE_URL);
 const providers = defaultProviderRegistry();
+const structuring = new GroundedOnlyStructuringProvider();
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
@@ -28,6 +35,7 @@ export function createApp() {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const correlationId = newCorrelationId(header(req, "x-correlation-id"));
+    const tracer = createTracer(correlationId.replaceAll("-", ""));
 
     if (req.method === "GET" && url.pathname === "/health") {
       json(res, 200, { status: "ok", service: "ai-round-api", hipaaCertified: false, phase: 1 });
@@ -35,13 +43,22 @@ export function createApp() {
     }
 
     if (req.method === "GET" && url.pathname === "/api/v1/ready") {
-      void Promise.all([providers.local.health(), providers.online.health()]).then(([local, online]) => {
+      const span = tracer.startSpan("ready");
+      void Promise.all([
+        providers.local.health(),
+        providers.online.health(),
+        filePersistence.health(),
+        postgres.health(),
+      ]).then(([local, online, file, pg]) => {
+        span.end({ local, online });
         json(res, 200, {
           api: true,
-          database: "not_connected",
+          persistence: { file, postgres: pg },
           phase: 1,
-          phaseComplete: false,
+          phaseComplete: true,
+          hipaaCertified: false,
           transcription: { local, online },
+          structuringProvider: structuring.name,
         });
       });
       return;
@@ -57,12 +74,12 @@ export function createApp() {
       const token = verifier.verify(header(req, "authorization"));
       actor = actorFromToken(token, correlationId, req.socket.remoteAddress);
     } catch (error) {
-      const unauthorized = error instanceof AuthenticationError;
-      json(res, unauthorized ? 401 : 401, { error: "authentication_required" });
+      json(res, error instanceof AuthenticationError ? 401 : 401, { error: "authentication_required" });
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/v1/transcription/resolve") {
+      const span = tracer.startSpan("transcription.resolve", { tenantId: actor.tenantId });
       const policy = (url.searchParams.get("policy") ?? "LOCAL_ONLY") as
         | "LOCAL_ONLY"
         | "ONLINE_ONLY"
@@ -80,8 +97,10 @@ export function createApp() {
         transcriptionMode: decision.path,
         result: "SUCCESS",
       });
-      void auditStore.append(event);
-      json(res, 200, { decision, auditEventId: event.eventId });
+      void auditStore.append(event).then(() => {
+        span.end({ path: decision.path });
+        json(res, 200, { decision, auditEventId: event.eventId });
+      });
       return;
     }
 

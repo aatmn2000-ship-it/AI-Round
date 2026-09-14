@@ -15,8 +15,10 @@ jobs:
           node-version: "20"
       - name: Typecheck
         run: npx --yes typescript@5.6.3 --pretty false --noEmit -p tsconfig.json
+      - name: Foundation lint
+        run: node scripts/lint-foundation.mjs
       - name: Unit tests
-        run: npx --yes tsx --test tests/unit/*.test.ts packages/security/src/*.test.ts packages/validation/src/*.test.ts
+        run: node --experimental-strip-types --test tests/unit/*.test.ts packages/security/src/*.test.ts packages/validation/src/*.test.ts
       - name: Secret scan (heuristic)
         run: |
           if grep -RInE "(AKIA[0-9A-Z]{16}|BEGIN (RSA |OPENSSH )?PRIVATE KEY)" --exclude-dir=.git .; then
